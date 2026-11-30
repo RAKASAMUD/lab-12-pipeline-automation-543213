@@ -23,6 +23,7 @@ from airflow.sdk import dag, task
 
 LAB_HOME = Path(os.environ.get("LAB_HOME", Path(__file__).resolve().parents[1]))
 RAW_DIR = LAB_HOME / "data" / "raw"
+EXPORT_DIR = LAB_HOME / "data" / "export"
 DBT_DIR = LAB_HOME / "dbt"
 DB_PATH = LAB_HOME / "warehouse" / "retail.duckdb"
 
@@ -96,8 +97,30 @@ def retail_pipeline():
         finally:
             con.close()
 
+    @task
+    def export_csv() -> str:
+        """Part E.6 - tulis mart_monthly_revenue ke CSV supaya bisa dipakai tim lain."""
+        import duckdb
+
+        EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+        out_path = EXPORT_DIR / "monthly_revenue.csv"
+
+        con = duckdb.connect(str(DB_PATH), read_only=True)
+        try:
+            con.execute(f"""
+                COPY (
+                    SELECT * FROM dw.mart_monthly_revenue ORDER BY ym, revenue DESC
+                ) TO '{out_path}' (HEADER, DELIMITER ',')
+            """)
+            rows = con.execute("SELECT count(*) FROM dw.mart_monthly_revenue").fetchone()[0]
+        finally:
+            con.close()
+
+        print(f"Exported {rows} rows -> {out_path}")
+        return str(out_path)            # path-nya disimpan sebagai XCom
+
     loaded = extract_load(check_source_files())
-    loaded >> dbt_run >> dbt_test >> report()
+    loaded >> dbt_run >> dbt_test >> report() >> export_csv()
 
 
 retail_pipeline()
